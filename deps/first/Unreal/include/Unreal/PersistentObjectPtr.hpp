@@ -20,20 +20,17 @@ namespace RC::Unreal
         {
             WeakPtr.Reset();
             ObjectID.Reset();
-            TagAtLastTest = 0;
         }
 
         /** Resets the weak ptr only, call this when ObjectId may change */
         FORCEINLINE void ResetWeakPtr()
         {
             WeakPtr.Reset();
-            TagAtLastTest = 0;
         }
 
         /** Construct from a unique object identifier */
         explicit FORCEINLINE TPersistentObjectPtr(const TObjectID& InObjectID)
             : WeakPtr()
-            , TagAtLastTest(0)
             , ObjectID(InObjectID)
         {
         }
@@ -43,7 +40,6 @@ namespace RC::Unreal
         {
             WeakPtr.Reset();
             ObjectID = InObjectID;
-            TagAtLastTest = 0;
         }
 
         /** Copy from an object pointer */
@@ -53,7 +49,6 @@ namespace RC::Unreal
             {
                 ObjectID = TObjectID::GetOrCreateIDForObject(Object);
                 WeakPtr = Object;
-                TagAtLastTest = TObjectID::GetCurrentTag();
             }
             else
             {
@@ -192,10 +187,11 @@ namespace RC::Unreal
         // RE-UE4SS FIX (Martin): [Member variables must be public, because UE4SS uses them directly, and we don't want to break API]
     public:
 
+        // WITCHIT FIX: the engine's layout is WeakPtr then ObjectID (UE 5.7 PersistentObjectPtr.h; no TagAtLastTest).
+        // The extra int32 here put ObjectID 8 bytes late: every soft reference read from the game took its sub path
+        // from beyond the object and copied a string from address 0 when the bytes there were not zero (live 11-30).
         /** Once the object has been noticed to be loaded, this is set to the object weak pointer **/
         mutable FWeakObjectPtr WeakPtr;
-        /** Compared to CurrentAnnotationTag and if they are not equal, a guid search will be performed **/
-        mutable int32 TagAtLastTest;
         /** Guid for the object this pointer points to or will point to. **/
         TObjectID ObjectID;
         // RE-UE4SS FIX END

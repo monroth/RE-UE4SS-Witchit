@@ -58,8 +58,16 @@ namespace RC::LuaType
         });
 
         table.add_pair("GetSubPathString", [](const LuaMadeSimple::Lua& lua) -> int {
-            auto& lua_object = lua.get_userdata<FSoftObjectPath>();
-            FString::construct(lua, &lua_object.get_local_cpp_object().GetSubPathString());
+            // (the stored sub path, of the kind the engine keeps: FString, or FUtf8String in later engines)
+            auto& path = lua.get_userdata<FSoftObjectPath>().get_local_cpp_object();
+            if (auto* utf8 = path.GetSubPathUtf8())
+            {
+                FUtf8String::construct(lua, utf8);
+            }
+            else
+            {
+                FString::construct(lua, path.GetSubPathWide());
+            }
             return 1;
         });
 

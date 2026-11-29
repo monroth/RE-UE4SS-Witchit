@@ -58,11 +58,6 @@ namespace RC::LuaType
             return 1;
         });
 
-        table.add_pair("GetTagAtLastTest", [](const LuaMadeSimple::Lua& lua) -> int {
-            auto& lua_object = lua.get_userdata<TSoftObjectPtr>();
-            lua.set_integer(lua_object.get_local_cpp_object().TagAtLastTest);
-            return 1;
-        });
 
         table.add_pair("GetObjectID", [](const LuaMadeSimple::Lua& lua) -> int {
             auto& lua_object = lua.get_userdata<TSoftObjectPtr>();

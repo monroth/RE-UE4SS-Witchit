@@ -10,6 +10,8 @@
 #include <Unreal/UnrealInitializer.hpp>
 #include <Unreal/UnrealVersion.hpp>
 #include <Unreal/CoreUObject/UObject/Class.hpp>
+#include <Unreal/CoreUObject/UObject/FUtf8StrProperty.hpp>
+#include <Helpers/String.hpp>
 #include <DynamicOutput/DynamicOutput.hpp>
 namespace RC::Unreal
 {
@@ -39,6 +41,7 @@ namespace RC::Unreal
                         L.TotalSize = script_struct->GetSize();
                         L.SubPathOffset = sub_path_property->GetOffset_Internal();
                         L.bUsesTopLevelAssetPath = script_struct->GetPropertyByName(STR("AssetPath")) != nullptr;
+                        L.bUtf8SubPath = sub_path_property->IsA<FUtf8StrProperty>();
                         L.bResolvedFromReflection = true;
 
                         if (L.TotalSize > MaxStorageSize)
@@ -74,14 +77,81 @@ namespace RC::Unreal
             return GetLayout().TotalSize;
         }
 
-        auto FSoftObjectPath::SubPathRef() -> FString&
+        // (both string kinds are an array of characters - data, count, capacity - in the same place)
+        auto FSoftObjectPath::SubPathWide() -> FString*
         {
-            return *std::bit_cast<FString*>(&Storage[GetLayout().SubPathOffset]);
+            return GetLayout().bUtf8SubPath ? nullptr : std::bit_cast<FString*>(&Storage[GetLayout().SubPathOffset]);
         }
 
-        auto FSoftObjectPath::SubPathRef() const -> const FString&
+        auto FSoftObjectPath::SubPathWide() const -> const FString*
         {
-            return *std::bit_cast<const FString*>(&Storage[GetLayout().SubPathOffset]);
+            return GetLayout().bUtf8SubPath ? nullptr : std::bit_cast<const FString*>(&Storage[GetLayout().SubPathOffset]);
+        }
+
+        auto FSoftObjectPath::SubPathUtf8() -> FUtf8String*
+        {
+            return GetLayout().bUtf8SubPath ? std::bit_cast<FUtf8String*>(&Storage[GetLayout().SubPathOffset]) : nullptr;
+        }
+
+        auto FSoftObjectPath::SubPathUtf8() const -> const FUtf8String*
+        {
+            return GetLayout().bUtf8SubPath ? std::bit_cast<const FUtf8String*>(&Storage[GetLayout().SubPathOffset]) : nullptr;
+        }
+
+        auto FSoftObjectPath::SubPathEmpty() const -> bool
+        {
+            return GetLayout().bUtf8SubPath ? SubPathUtf8()->IsEmpty() : SubPathWide()->IsEmpty();
+        }
+
+        auto FSoftObjectPath::GetSubPathString() const -> FString
+        {
+            if (!GetLayout().bUtf8SubPath)
+            {
+                return *SubPathWide();
+            }
+            const auto* Utf8 = SubPathUtf8();
+            if (Utf8->IsEmpty())
+            {
+                return FString();
+            }
+            auto Wide = to_wstring(std::string(reinterpret_cast<const char*>(**Utf8), static_cast<size_t>(Utf8->Len())));
+            return FString(Wide.c_str());
+        }
+
+        auto FSoftObjectPath::SetSubPath(const FString& Value) -> void
+        {
+            if (GetLayout().bUtf8SubPath)
+            {
+                *SubPathUtf8() = FUtf8String(Value);
+            }
+            else
+            {
+                *SubPathWide() = Value;
+            }
+        }
+
+        auto FSoftObjectPath::CopySubPath(const FSoftObjectPath& Other) -> void
+        {
+            if (GetLayout().bUtf8SubPath)
+            {
+                *SubPathUtf8() = *Other.SubPathUtf8();
+            }
+            else
+            {
+                *SubPathWide() = *Other.SubPathWide();
+            }
+        }
+
+        auto FSoftObjectPath::DestroySubPath() -> void
+        {
+            if (GetLayout().bUtf8SubPath)
+            {
+                SubPathUtf8()->~FUtf8String();
+            }
+            else
+            {
+                SubPathWide()->~FString();
+            }
         }
 
         auto FSoftObjectPath::ReadNameAt(int32 ByteOffset) const -> FName
@@ -101,7 +171,7 @@ namespace RC::Unreal
         FSoftObjectPath::FSoftObjectPath(const FSoftObjectPath& Other)
         {
             std::memcpy(Storage, Other.Storage, GetLayout().SubPathOffset);
-            SubPathRef() = Other.SubPathRef();
+            CopySubPath(Other);
         }
 
         FSoftObjectPath& FSoftObjectPath::operator=(const FSoftObjectPath& Other)
@@ -111,7 +181,7 @@ namespace RC::Unreal
                 return *this;
             }
             std::memcpy(Storage, Other.Storage, GetLayout().SubPathOffset);
-            SubPathRef() = Other.SubPathRef();
+            CopySubPath(Other);
             return *this;
         }
 
@@ -127,7 +197,7 @@ namespace RC::Unreal
             {
                 return *this;
             }
-            SubPathRef().~FString();
+            DestroySubPath();
             std::memcpy(Storage, Other.Storage, StaticSize());
             std::memset(Other.Storage, 0, StaticSize());
             return *this;
@@ -135,7 +205,7 @@ namespace RC::Unreal
 
         FSoftObjectPath::~FSoftObjectPath()
         {
-            SubPathRef().~FString();
+            DestroySubPath();
             std::memset(Storage, 0, StaticSize());
         }
 
@@ -230,16 +300,17 @@ namespace RC::Unreal
 
         FString FSoftObjectPath::ToString() const
         {
-            if (SubPathRef().IsEmpty())
+            if (SubPathEmpty())
             {
                 return AssetPathToFString();
             }
             auto AssetPathString = AssetPathToFString();
+            auto SubPathString = GetSubPathString();
             FString FullPathString;
-            FullPathString.Reserve(AssetPathString.Len() + SubPathRef().Len() + 1);
+            FullPathString.Reserve(AssetPathString.Len() + SubPathString.Len() + 1);
             FullPathString += AssetPathString;
             FullPathString += ':';
-            FullPathString += SubPathRef();
+            FullPathString += SubPathString;
             return FullPathString;
         }
 
@@ -247,7 +318,7 @@ namespace RC::Unreal
         {
             const auto& L = GetLayout();
             std::memset(Storage, 0, L.SubPathOffset);
-            SubPathRef().Reset();
+            SetSubPath(FString());
         }
 
         void FSoftObjectPath::SetPath(const FString& Path)
@@ -271,12 +342,12 @@ namespace RC::Unreal
                 if (Path.FindChar(':', ColonIndex))
                 {
                     AssetPathPart = Path.Left(ColonIndex);
-                    SubPathRef() = Path.Mid(ColonIndex + 1);
+                    SetSubPath(Path.Mid(ColonIndex + 1));
                 }
                 else
                 {
                     AssetPathPart = Path;
-                    SubPathRef().Empty();
+                    SetSubPath(FString());
                 }
 
                 if (!L.bUsesTopLevelAssetPath)
@@ -311,7 +382,7 @@ namespace RC::Unreal
 
         UObject* FSoftObjectPath::ResolveObjectInternal() const
         {
-            if (SubPathRef().IsEmpty())
+            if (SubPathEmpty())
             {
                 return ResolveObjectInternal(*AssetPathToFString());
             }
