@@ -1,6 +1,7 @@
 #include <Unreal/Hooks/Internal/UObjectListenerOwner.hpp>
 #include <Unreal/Hooks/Internal/CallbackOwnerBridge.hpp>
 #include <Unreal/Hooks/Internal/ListenerInvocationGate.hpp>
+#include <Unreal/UnrealInitializer.hpp>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -55,7 +56,19 @@ public:
         return Slot->Detach();
     }
     void DrainExternalRemoval() { Gate.WaitForExternalRemoval(); }
+    // The engine notifies object-array listeners on whichever thread creates or
+    // deletes the object, async loading included. A module owner tied to a Lua
+    // VM (now or once proven, DeferredVm) is dispatched under that VM's lock,
+    // which the game thread may hold while it flushes async loading and waits
+    // for the very thread notifying here: a deadlock the engine ends with
+    // "Loading is stuck, flush will never finish" (live 11.12, minidump stacks).
+    // Such owners receive game-thread events only.
+    bool DeliversOnThisThread() const {
+        const bool lua_owner = Owner.Kind == FCallbackOwnerToken::EKind::Module && (Owner.VmId || Owner.DeferredVm);
+        return !lua_owner || !IsGameThreadInitialized() || IsInGameThreadRaw();
+    }
     void Notify(const UObjectBase* object, int32 index) {
+        if (!DeliversOnThisThread()) return;
         FListenerInvocationGate::FInvocation invocation{Gate};
         if (invocation) Slot->Invoke(EListenerEvent::Object, object, index);
     }

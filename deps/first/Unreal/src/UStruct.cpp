@@ -136,33 +136,14 @@ namespace RC::Unreal
         return TFieldRange<UFunction>(this, EFieldIterationFlags::IncludeAll);
     }
 
-    struct FPropertyCacheKey
-    {
-        void* ClassPtr;
-        FName PropertyName;
-        bool operator==(const FPropertyCacheKey& Other) const
-        {
-            return (ClassPtr == Other.ClassPtr && PropertyName == Other.PropertyName);
-        }
-    };
-    struct FPropertyCacheKeyHash
-    {
-        size_t operator()(const FPropertyCacheKey& Item) const
-        {
-            return std::hash<uintptr_t>()((uintptr_t)Item.ClassPtr) ^ std::hash<FName>()(Item.PropertyName);
-        }
-    };
+    // Nothing found is remembered: a class unloaded with its map leaves its address to another class, and the kept
+    // property then read and wrote that other object at a foreign offset (TODO 408: the game closed at map changes).
     FProperty* UStruct::FindProperty(FName PropertyName)
     {
-        static std::unordered_map<FPropertyCacheKey, FProperty*, FPropertyCacheKeyHash> PropertyCache;
-        FPropertyCacheKey CacheIndex{this, PropertyName};
-        if (PropertyCache.contains(CacheIndex)) { return PropertyCache[CacheIndex]; }
-
         for (FProperty* Property : TFieldRange<FProperty>(this, EFieldIterationFlags::IncludeSuper | EFieldIterationFlags::IncludeDeprecated))
         {
             if (Property->GetFName() == PropertyName)
             {
-                PropertyCache[CacheIndex] = Property;
                 return Property;
             }
         }

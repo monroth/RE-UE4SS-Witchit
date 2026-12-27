@@ -268,6 +268,8 @@ namespace RC::LuaType
 
                 // Use the stored registry index to put the original Lua table for the 'Out' param back on the stack
                 lua.registry().get_table_ref(lua_table_ref);
+                // The table is on the stack now: the reference would keep it (and all it holds) until the game closes
+                luaL_unref(lua.get_lua_state(), LUA_REGISTRYINDEX, lua_table_ref);
                 auto lua_table = lua.get_table();
 
                 auto reuse_same_table = param->IsA<Unreal::FArrayProperty>() || param->IsA<Unreal::FStructProperty>() || param->IsA<Unreal::FSetProperty>();
